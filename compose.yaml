@@ -1,0 +1,31 @@
+services:
+  trainer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: trainer
+    env_file:
+      - .env
+    environment:
+      - MODEL_OUTPUT_PATH=/workspace/src/RodongSinmunUnspun/Models/unspin-model.zip
+    volumes:
+      - .:/workspace
+    networks:
+      - northkorea_net
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: api
+    ports:
+      - "5080:8080"
+    volumes:
+      - ./src/RodongSinmunUnspun/Models:/app/Models:ro
+    networks:
+      - northkorea_net
+
+networks:
+  northkorea_net:
+    external: true
+    name: northkorealens_sail
