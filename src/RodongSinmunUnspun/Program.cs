@@ -22,10 +22,11 @@ public static class Program
     private static void ConfigureServices(IServiceCollection services)
     {
         services.AddControllers();
-        services.AddHttpClient<ArticleFetcher>();
+
+        // The Rodong Sinmun site is slow and often down: give it as long as NK Lens does.
+        services.AddHttpClient<ArticleFetcher>(client => client.Timeout = TimeSpan.FromMinutes(5));
+        services.AddSingleton(UnspunOptions.FromEnvironment());
         services.AddSingleton<FeedStore>();
-        services.AddScoped<EditorialDraftSyncService>();
-        services.AddHostedService<DraftSyncBackgroundWorker>();
 
         var modelPath = Path.Combine(AppContext.BaseDirectory, "Models", "unspin-model.zip");
         if (!File.Exists(modelPath))
@@ -42,6 +43,7 @@ public static class Program
 
     private static void ConfigurePipeline(WebApplication app)
     {
+        app.UseMiddleware<ApiTokenMiddleware>();
         app.MapControllers();
     }
 }

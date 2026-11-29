@@ -13,11 +13,7 @@ public sealed partial class MlNetUnspinEngine(
         IReadOnlyList<string> paragraphs,
         CancellationToken ct = default)
     {
-        var sentences = paragraphs
-            .SelectMany(p => SentenceSplitRegex().Split(p))
-            .Select(s => s.Trim())
-            .Where(s => s.Length > 15)
-            .ToList();
+        var sentences = EditorialAnalyzer.SplitSentences(paragraphs);
 
         var signal = new List<string>();
         var stripped = new List<string>();
@@ -46,9 +42,7 @@ public sealed partial class MlNetUnspinEngine(
         var note = EditorialAnalyzer.BuildSuggestedEditorialNote(cleanHeadline, signal, techniques);
 
         return Task.FromResult(new UnspinAnalysis(
-            cleanHeadline, excerpt, signal, stripped, techniques, note, stripped.Count, sentences.Count, evals));
+            cleanHeadline, excerpt, signal, stripped, techniques, note, stripped.Count, sentences.Count, evals,
+            EditorialAnalyzer.NoExcerptReason(sentences.Count, signal.Count)));
     }
-
-    [GeneratedRegex(@"(?<!\bNo)(?<!\b[A-Z])(?<=[.!?])\s+")]
-    private static partial Regex SentenceSplitRegex();
 }

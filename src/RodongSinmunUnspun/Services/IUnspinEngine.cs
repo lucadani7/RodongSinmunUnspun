@@ -12,7 +12,18 @@ public sealed record UnspinAnalysis(
     string SuggestedEditorialNote,
     int StrippedCount,
     int TotalSentences,
-    IReadOnlyList<SentenceEvaluation> Evaluations);
+    IReadOnlyList<SentenceEvaluation> Evaluations,
+    string? NoExcerptReason);
+
+/// <summary>Sent to NK Lens when there is no excerpt, so an editor knows why.</summary>
+public static class NoExcerptReasons
+{
+    /// <summary>The page had no article text: the Rodong Sinmun site often loads very slowly or not at all.</summary>
+    public const string TextNotFound = "text_not_found";
+
+    /// <summary>Every sentence of the article was propaganda: nothing factual to quote.</summary>
+    public const string PropagandaOnly = "propaganda_only";
+}
 
 public interface IUnspinEngine
 {
@@ -24,32 +35,47 @@ public interface IUnspinEngine
 
 public static partial class EditorialAnalyzer
 {
-    public static string BuildShortExcerpt(IReadOnlyList<string> signalSentences, string fallbackHeadline, int maxLength = 280)
-    {
-        if (signalSentences.Count == 0)
-            return $"{fallbackHeadline} (Source: DPRK state media / KCNA — no independent factual details extracted).";
+    /// <summary>
+    /// Splits paragraphs into sentences without cutting after abbreviations such as "Nov.",
+    /// "Mt." or "U.S.", which are common in state-media dispatches.
+    /// </summary>
+    public static IReadOnlyList<string> SplitSentences(IEnumerable<string> paragraphs) =>
+        paragraphs
+            .SelectMany(p => SentenceSplitRegex().Split(p))
+            .Select(s => s.Trim())
+            .Where(s => s.Length > 15)
+            .ToList();
 
-        var combined = string.Empty;
-        foreach (var s in signalSentences)
+    /// <summary>
+    /// Whole sentences only, never cut in the middle: as many as fit in maxLength, and always at
+    /// least the first one, even when it is longer.
+    /// </summary>
+    public static string BuildShortExcerpt(IReadOnlyList<string> signalSentences, string fallbackHeadline, int maxLength = 400)
+    {
+        // No factual sentence: the caller explains why (see NoExcerptReasons) instead of a made-up text.
+        if (signalSentences.Count == 0)
+            return string.Empty;
+
+        var combined = signalSentences[0];
+        foreach (var s in signalSentences.Skip(1))
         {
-            var candidate = string.IsNullOrEmpty(combined) ? s : $"{combined} {s}";
-            if (candidate.Length <= maxLength)
-            {
-                combined = candidate;
-            }
-            else if (string.IsNullOrEmpty(combined))
-            {
-                combined = candidate[..(maxLength - 1)].TrimEnd() + "…";
+            var candidate = $"{combined} {s}";
+            if (candidate.Length > maxLength)
                 break;
-            }
-            else
-            {
-                break;
-            }
+
+            combined = candidate;
         }
 
         return combined;
     }
+
+    /// <summary>Why there is no excerpt, or null when there is one.</summary>
+    public static string? NoExcerptReason(int totalSentences, int signalCount) => (totalSentences, signalCount) switch
+    {
+        (0, _) => NoExcerptReasons.TextNotFound,
+        (_, 0) => NoExcerptReasons.PropagandaOnly,
+        _ => null,
+    };
 
     public static IReadOnlyList<string> DetectPropagandaTechniques(IReadOnlyList<string> strippedSentences)
     {
@@ -82,7 +108,8 @@ public static partial class EditorialAnalyzer
         var contextText = $"{headline} {string.Join(" ", signalSentences)}";
         var parts = new List<string>
         {
-            "What the article doesn't say: This report comes exclusively from North Korean state media (Rodong Sinmun / KCNA) and cannot be independently verified."
+            // No "What the article doesn't say:" prefix: NK Lens shows the note under that heading.
+            "This report comes exclusively from Rodong Sinmun, the newspaper of the Workers' Party of Korea, and cannot be independently verified."
         };
 
         if (MassOrgIdeologyRegex().IsMatch(contextText))
@@ -110,13 +137,15 @@ public static partial class EditorialAnalyzer
             parts.Add("It lacks independent reporting, unscripted public perspectives, and broader context on domestic restrictions in the DPRK.");
         }
 
-        if (techniques.Count > 0)
-        {
-            parts.Add($"Propaganda techniques flagged for AI & editorial review: {string.Join("; ", techniques)}.");
-        }
+        // The detected techniques are returned separately, for the editor; readers do not need them.
 
         return string.Join(" ", parts);
     }
+
+    // A sentence ends at . ! or ? followed by a space and a capital letter or a quote, unless
+    // the word before the dot is a known abbreviation or a single capital letter (initials).
+    [GeneratedRegex(@"(?<!\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|Mr|Mrs|Ms|Dr|Prof|No|Nos|Mt|St|Gen|Col|Lt|Maj|Capt|vs|etc|U\.S|U\.N|[A-Z])\.)(?<=[.!?])\s+(?=[\p{Lu}""“‘'(])")]
+    private static partial Regex SentenceSplitRegex();
 
     [GeneratedRegex(@"\b(respected comrade|respected general secretary|great leader|supreme leader|kim jong un|kim il sung|kim jong il|benevolent|field guidance|fatherly)\b", RegexOptions.IgnoreCase)]
     private static partial Regex CultRegex();
@@ -155,11 +184,7 @@ public sealed partial class BaselineUnspinEngine : IUnspinEngine
         IReadOnlyList<string> paragraphs,
         CancellationToken ct = default)
     {
-        var sentences = paragraphs
-            .SelectMany(p => Regex.Split(p, @"(?<=[.!?])\s+"))
-            .Select(s => s.Trim())
-            .Where(s => s.Length > 15)
-            .ToList();
+        var sentences = EditorialAnalyzer.SplitSentences(paragraphs);
 
         var signal = new List<string>();
         var stripped = new List<string>();
@@ -185,7 +210,8 @@ public sealed partial class BaselineUnspinEngine : IUnspinEngine
         var note = EditorialAnalyzer.BuildSuggestedEditorialNote(cleanHeadline, signal, techniques);
 
         return Task.FromResult(new UnspinAnalysis(
-            cleanHeadline, excerpt, signal, stripped, techniques, note, stripped.Count, sentences.Count, evals));
+            cleanHeadline, excerpt, signal, stripped, techniques, note, stripped.Count, sentences.Count, evals,
+            EditorialAnalyzer.NoExcerptReason(sentences.Count, signal.Count)));
     }
 
     [GeneratedRegex(

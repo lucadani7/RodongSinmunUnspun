@@ -9,7 +9,7 @@ public sealed class UnspinController(
     ArticleFetcher fetcher,
     IUnspinEngine engine,
     FeedStore store,
-    EditorialDraftSyncService draftSyncService) : ControllerBase
+    UnspunOptions options) : ControllerBase
 {
     [HttpGet("/")]
     public IActionResult GetStatus()
@@ -20,7 +20,6 @@ public sealed class UnspinController(
             endpoints = new[]
             {
                 "POST /api/unspin?debug=false",
-                "POST /api/unspin/sync-drafts?limit=5&postId=&overwrite=false",
                 "GET /api/feed",
                 "GET /rss.xml"
             }
@@ -43,6 +42,11 @@ public sealed class UnspinController(
 
         if (!string.IsNullOrWhiteSpace(req.Url))
         {
+            if (!options.IsAllowed(req.Url.Trim()))
+            {
+                return BadRequest(new { error = "Only Rodong Sinmun pages can be fetched." });
+            }
+
             try
             {
                 (title, paragraphs) = await fetcher.FetchFromUrlAsync(req.Url.Trim(), ct);
@@ -71,6 +75,7 @@ public sealed class UnspinController(
             TotalSentences: analysis.TotalSentences,
             SourceUrl: req.Url?.Trim(),
             ProcessedAtUtc: DateTimeOffset.UtcNow,
+            NoExcerptReason: analysis.NoExcerptReason,
             DebugEvaluations: debug ? analysis.Evaluations : null);
 
         if (analysis.SignalSentences.Count > 0)
@@ -79,24 +84,6 @@ public sealed class UnspinController(
         }
 
         return Ok(article);
-    }
-
-    [HttpPost("/api/unspin/sync-drafts")]
-    public async Task<ActionResult<DraftSyncSummary>> SyncDrafts(
-        [FromQuery] int limit = 5,
-        [FromQuery] long? postId = null,
-        [FromQuery] bool overwrite = false,
-        CancellationToken ct = default)
-    {
-        try
-        {
-            var summary = await draftSyncService.SyncPendingPostsAsync(limit, postId, overwrite, ct);
-            return Ok(summary);
-        }
-        catch (Exception ex)
-        {
-            return BadRequest(new { error = ex.Message });
-        }
     }
 
     [HttpGet("/api/feed")]

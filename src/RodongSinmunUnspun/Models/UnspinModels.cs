@@ -20,18 +20,5 @@ public sealed record UnspunArticle(
     int TotalSentences,
     string? SourceUrl,
     DateTimeOffset ProcessedAtUtc,
+    string? NoExcerptReason = null,
     IReadOnlyList<SentenceEvaluation>? DebugEvaluations = null);
-
-public sealed record DraftSyncItemResult(
-    long PostId,
-    string Title,
-    string Excerpt,
-    int StrippedCount,
-    int TotalSentences,
-    IReadOnlyList<string> DetectedTechniques,
-    string Status);
-
-public sealed record DraftSyncSummary(
-    int ProcessedCount,
-    int UpdatedCount,
-    IReadOnlyList<DraftSyncItemResult> Items);

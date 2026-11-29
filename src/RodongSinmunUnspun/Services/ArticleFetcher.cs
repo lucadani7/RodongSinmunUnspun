@@ -46,9 +46,12 @@ public sealed partial class ArticleFetcher(HttpClient httpClient)
             : string.Empty;
 
         var withoutScripts = ScriptStyleRegex().Replace(html, string.Empty);
+        // A <br> inside a paragraph separates lines: a subheading on its own line must not be glued
+        // to the sentence after it.
         var paragraphs = ParagraphRegex()
             .Matches(withoutScripts)
-            .Select(m => NormalizeText(WebUtility.HtmlDecode(HtmlTagRegex().Replace(m.Groups[1].Value, " "))))
+            .SelectMany(m => BreakRegex().Split(LeadingBoldSubheadingRegex().Replace(m.Groups[1].Value, SubheadingToLine)))
+            .Select(line => NormalizeText(WebUtility.HtmlDecode(HtmlTagRegex().Replace(line, " "))))
             .Where(p => p.Length > 15 && !p.Equals("Rodong Sinmun", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
@@ -63,7 +66,22 @@ public sealed partial class ArticleFetcher(HttpClient httpClient)
             paragraphs.RemoveAt(0);
         }
 
+        // Subheadings inside the article ("Issue He Paid Deep Attention to") are not sentences.
+        paragraphs.RemoveAll(IsSubheading);
+
         return (title, paragraphs);
+    }
+
+    /// <summary>A short line without the punctuation that ends a sentence.</summary>
+    private static bool IsSubheading(string line) =>
+        line.Length <= 90 && line[^1] is not ('.' or '!' or '?' or '"' or '”' or '’' or ')');
+
+    /// <summary>A bold run at the start of a paragraph becomes a line of its own when it is not a sentence.</summary>
+    private static string SubheadingToLine(Match match)
+    {
+        var text = NormalizeText(WebUtility.HtmlDecode(HtmlTagRegex().Replace(match.Groups["text"].Value, " ")));
+
+        return text.Length > 0 && IsSubheading(text) ? text + "<br>" : match.Value;
     }
 
     private static bool LooksLikeHeadline(string candidate)
@@ -102,6 +120,12 @@ public sealed partial class ArticleFetcher(HttpClient httpClient)
 
     [GeneratedRegex(@"<(script|style)[\s\S]*?</\1>", RegexOptions.IgnoreCase)]
     private static partial Regex ScriptStyleRegex();
+
+    [GeneratedRegex(@"<br\s*/?>", RegexOptions.IgnoreCase)]
+    private static partial Regex BreakRegex();
+
+    [GeneratedRegex(@"^\s*<(?<tag>strong|b)\b[^>]*>(?<text>[\s\S]*?)</\k<tag>>", RegexOptions.IgnoreCase)]
+    private static partial Regex LeadingBoldSubheadingRegex();
 
     [GeneratedRegex(@"<p[^>]*>([\s\S]*?)</p>", RegexOptions.IgnoreCase)]
     private static partial Regex ParagraphRegex();

@@ -1,9 +1,11 @@
 services:
+  # Runs only on demand: docker compose run --rm trainer
   trainer:
     build:
       context: .
       dockerfile: Dockerfile
       target: trainer
+    profiles: ["training"]
     env_file:
       - .env
     environment:
@@ -13,19 +15,24 @@ services:
     networks:
       - northkorea_net
 
+  # Starts with Docker and stays up. NK Lens reaches it at http://unspun:8080.
   api:
     build:
       context: .
       dockerfile: Dockerfile
       target: api
+    restart: unless-stopped
     env_file:
       - .env
+    # Only this computer can open it; other containers use the shared network.
     ports:
-      - "5080:8080"
+      - "127.0.0.1:5080:8080"
     volumes:
       - ./src/RodongSinmunUnspun/Models:/app/Models:ro
     networks:
-      - northkorea_net
+      northkorea_net:
+        aliases:
+          - unspun
 
 networks:
   northkorea_net:
