@@ -18,6 +18,8 @@ services:
       context: .
       dockerfile: Dockerfile
       target: api
+    env_file:
+      - .env
     ports:
       - "5080:8080"
     volumes:

@@ -8,7 +8,8 @@ namespace RodongSinmunUnspun.Controllers;
 public sealed class UnspinController(
     ArticleFetcher fetcher,
     IUnspinEngine engine,
-    FeedStore store) : ControllerBase
+    FeedStore store,
+    EditorialDraftSyncService draftSyncService) : ControllerBase
 {
     [HttpGet("/")]
     public IActionResult GetStatus()
@@ -16,14 +17,21 @@ public sealed class UnspinController(
         return Ok(new
         {
             service = "RodongSinmunUnspun",
-            endpoints = new[] { "POST /api/unspin", "GET /api/feed", "GET /rss.xml" }
+            endpoints = new[]
+            {
+                "POST /api/unspin?debug=false",
+                "POST /api/unspin/sync-drafts?limit=5&postId=&overwrite=false",
+                "GET /api/feed",
+                "GET /rss.xml"
+            }
         });
     }
 
     [HttpPost("/api/unspin")]
     public async Task<ActionResult<UnspunArticle>> Unspin(
         [FromBody] UnspinRequest req,
-        CancellationToken ct)
+        [FromQuery] bool debug = false,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(req.Url) && string.IsNullOrWhiteSpace(req.RawText))
         {
@@ -49,23 +57,46 @@ public sealed class UnspinController(
             (title, paragraphs) = ArticleFetcher.ParseRawText(req.RawText!);
         }
 
-        var (headline, signal, stripped, total) = await engine.UnspinAsync(title, paragraphs, ct);
+        var analysis = await engine.UnspinAsync(title, paragraphs, ct);
 
         var article = new UnspunArticle(
             Id: Guid.NewGuid(),
-            Headline: headline,
-            SignalSentences: signal,
-            StrippedCount: stripped,
-            TotalSentences: total,
+            Headline: analysis.Headline,
+            Excerpt: analysis.Excerpt,
+            SignalSentences: analysis.SignalSentences,
+            StrippedSentences: analysis.StrippedSentences,
+            DetectedTechniques: analysis.DetectedTechniques,
+            SuggestedEditorialNote: analysis.SuggestedEditorialNote,
+            StrippedCount: analysis.StrippedCount,
+            TotalSentences: analysis.TotalSentences,
             SourceUrl: req.Url?.Trim(),
-            ProcessedAtUtc: DateTimeOffset.UtcNow);
+            ProcessedAtUtc: DateTimeOffset.UtcNow,
+            DebugEvaluations: debug ? analysis.Evaluations : null);
 
-        if (signal.Count > 0)
+        if (analysis.SignalSentences.Count > 0)
         {
             store.Add(article);
         }
 
         return Ok(article);
+    }
+
+    [HttpPost("/api/unspin/sync-drafts")]
+    public async Task<ActionResult<DraftSyncSummary>> SyncDrafts(
+        [FromQuery] int limit = 5,
+        [FromQuery] long? postId = null,
+        [FromQuery] bool overwrite = false,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var summary = await draftSyncService.SyncPendingPostsAsync(limit, postId, overwrite, ct);
+            return Ok(summary);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
     }
 
     [HttpGet("/api/feed")]

@@ -24,6 +24,8 @@ public static class Program
         services.AddControllers();
         services.AddHttpClient<ArticleFetcher>();
         services.AddSingleton<FeedStore>();
+        services.AddScoped<EditorialDraftSyncService>();
+        services.AddHostedService<DraftSyncBackgroundWorker>();
 
         var modelPath = Path.Combine(AppContext.BaseDirectory, "Models", "unspin-model.zip");
         if (!File.Exists(modelPath))
